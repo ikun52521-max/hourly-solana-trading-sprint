@@ -36,6 +36,7 @@ class Bot:
         self.benched_until = {}
         self.peak_equity = None
         self.orders_sent = 0
+        self.next_id = 1
         self.seq = -1
 
     # -- market data helpers -------------------------------------------------
@@ -116,6 +117,11 @@ class Bot:
             out[s] = min(MAX_WEIGHT, budget * share)
         return out
 
+    def cid(self):
+        value = "o%d" % self.next_id
+        self.next_id += 1
+        return value
+
     # -- one batch -----------------------------------------------------------
     def on_batch(self, batch):
         self.seq = batch["seq"]
@@ -143,7 +149,7 @@ class Bot:
                 continue
             self.peaks[sym] = max(self.peaks.get(sym, close), close)
             if close < TRAIL_STOP * self.peaks[sym]:
-                orders.append({"side": "sell", "symbol": sym, "qty": str(qty),
+                orders.append({"side": "sell", "client_id": self.cid(), "symbol": sym, "qty": str(qty),
                                "max_slippage_bps": SLIPPAGE_BPS})
                 stopped.add(sym)
                 self.benched_until[sym] = self.seq + BENCH_BARS
@@ -171,14 +177,14 @@ class Bot:
             drift = goal - value
             if drift < -band * equity and qty > 0:
                 sell_qty = qty if goal == 0 else max(1, qty * (-drift) // value)
-                orders.append({"side": "sell", "symbol": sym,
+                orders.append({"side": "sell", "client_id": self.cid(), "symbol": sym,
                                "qty": str(min(sell_qty, qty)),
                                "max_slippage_bps": SLIPPAGE_BPS})
             elif drift > band * equity and sym in latest:
                 room = int(MAX_WEIGHT * equity) - value
                 spend = min(drift, room, int(cash * 0.98))
                 if spend >= MIN_NOTIONAL:
-                    orders.append({"side": "buy", "symbol": sym,
+                    orders.append({"side": "buy", "client_id": self.cid(), "symbol": sym,
                                    "notional_quote_units": str(spend),
                                    "max_slippage_bps": SLIPPAGE_BPS})
                     cash -= spend
