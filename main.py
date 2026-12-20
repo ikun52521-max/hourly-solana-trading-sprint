@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Hourly Solana rotation bot for the make.fun bars-replay/v1 harness.
 
-Idea, in one breath: every three hours, rank the seven assets by a blend of
+Idea, in one breath: every six hours, rank the seven assets by a blend of
 their recent hourly returns (short horizons count most), keep only the
 leaders that are actually rising, and size the whole book by how healthy
 the median asset looks. A falling market gets a small book, a rising one
-gets a full book, and any holding that gives back 4.5% from its best close
-since entry is sold and benched for six hours. Deterministic, standard
+gets a full book, and any holding that gives back 4% from its best close
+since entry is sold and benched for twelve hours. Deterministic, standard
 library only, no network, no clock, no randomness: the same bars always
 produce the same orders, which the harness requires of its two runs.
 """
@@ -16,11 +16,11 @@ import math
 import sys
 
 SLIPPAGE_BPS = 300
-REBALANCE_EVERY = 3
-TRADE_BAND = 0.04          # ignore target drift smaller than 4% of equity
+REBALANCE_EVERY = 6
+TRADE_BAND = 0.06          # ignore target drift smaller than 6% of equity
 MAX_WEIGHT = 0.24          # harness cap is 25% per symbol; stay under it
-TRAIL_STOP = 0.955         # sell after a 4.5% fall from the peak close
-BENCH_BARS = 6
+TRAIL_STOP = 0.96          # sell after a 4% fall from the peak close
+BENCH_BARS = 12
 MIN_NOTIONAL = 5_000_000   # 5 USDC in quote units; harness minimum is 1
 
 
@@ -84,10 +84,10 @@ class Bot:
         if health > 0.01:
             return 0.72
         if health > -0.005:
-            return 0.57
+            return 0.50
         if health > -0.025:
-            return 0.36
-        return 0.18
+            return 0.22
+        return 0.08
 
     # -- account helpers -----------------------------------------------------
     def position_value(self, symbol, qty, latest):
@@ -98,14 +98,28 @@ class Bot:
         return qty * price * 10 ** self.quote_scale // 10 ** (
             meta["qty_scale"] + meta["price_scale"])
 
-    def targets(self, equity):
+    def targets(self, equity, held=()):
         ranked = sorted(self.symbols, key=lambda s: (-self.score(s), s))
         health = self.market_health()
         budget = self.exposure(health)
+        if self.seq < 6:
+            budget = min(budget, 0.36)        # thin history: start half-size
         if self.peak_equity and equity < 0.88 * self.peak_equity:
             budget *= 0.5                      # deep drawdown: halve the book
-        picks = [s for s in ranked
-                 if self.score(s) > 0 and self.seq >= self.benched_until.get(s, -1)][:3]
+        # Hysteresis: a holding still near the top is kept, not churned out
+        # for a marginally stronger name; new money needs a clear signal.
+        picks = [s for s in ranked[:4]
+                 if s in held and self.score(s) > -0.002
+                 and self.seq >= self.benched_until.get(s, -1)]
+        for s in ranked:
+            if len(picks) >= 3:
+                break
+            r6 = self.ret(s, 6)
+            if (s not in picks and self.score(s) > 0.003
+                    and (r6 is None or r6 > 0)
+                    and self.seq >= self.benched_until.get(s, -1)):
+                picks.append(s)
+        picks = picks[:3]
         if not picks:
             return {}
         # Weight by score, but never let one name dominate the book.
@@ -167,7 +181,7 @@ class Bot:
         if self.seq >= 48 and self.orders_sent < 10:
             band = 0.015
 
-        want = self.targets(equity)
+        want = self.targets(equity, held)
         for sym in self.symbols:
             if sym in stopped:
                 continue
