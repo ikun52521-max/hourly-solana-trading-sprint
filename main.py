@@ -82,9 +82,9 @@ class Bot:
 
     def exposure(self, health):
         if health > 0.01:
-            return 0.72
+            return 0.92
         if health > -0.005:
-            return 0.50
+            return 0.60
         if health > -0.025:
             return 0.22
         return 0.08
@@ -108,18 +108,19 @@ class Bot:
             budget *= 0.5                      # deep drawdown: halve the book
         # Hysteresis: a holding still near the top is kept, not churned out
         # for a marginally stronger name; new money needs a clear signal.
-        picks = [s for s in ranked[:4]
+        limit = 4 if health > 0.01 else 3
+        picks = [s for s in ranked[:5]
                  if s in held and self.score(s) > -0.002
                  and self.seq >= self.benched_until.get(s, -1)]
         for s in ranked:
-            if len(picks) >= 3:
+            if len(picks) >= limit:
                 break
             r6 = self.ret(s, 6)
             if (s not in picks and self.score(s) > 0.003
                     and (r6 is None or r6 > 0)
                     and self.seq >= self.benched_until.get(s, -1)):
                 picks.append(s)
-        picks = picks[:3]
+        picks = picks[:limit]
         if not picks:
             return {}
         # Weight by score, but never let one name dominate the book.
